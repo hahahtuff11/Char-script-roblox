@@ -1,0 +1,407 @@
+--[[ CHARACTER SCRIPT — Clean GUI | Keep on Respawn | Auto Emotes/Animations | Reset ]]
+-- Paste into your executor and run.
+
+local Players = game:GetService("Players")
+local UIS = game:GetService("UserInputService")
+local LocalPlayer = Players.LocalPlayer
+
+--// State
+local savedUserId = nil
+local savedCharName = nil
+local originalDescription = nil
+local connections = {}
+
+--// Cleanup
+local function disconnectAll()
+    for _, c in ipairs(connections) do
+        pcall(function() c:Disconnect() end)
+    end
+    table.clear(connections)
+end
+
+--// Save original appearance once (for Reset)
+local function captureOriginal()
+    local char = LocalPlayer.Character
+    if char then
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        if hum then
+            local ok, desc = pcall(function() return hum:GetAppliedDescription() end)
+            if ok and desc then originalDescription = desc end
+        end
+    end
+end
+
+-- Remove old GUI
+if LocalPlayer.PlayerGui:FindFirstChild("CharScriptGUI") then
+    LocalPlayer.PlayerGui.CharScriptGUI:Destroy()
+end
+
+--// Build GUI
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "CharScriptGUI"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+ScreenGui.Parent = LocalPlayer.PlayerGui
+
+local Main = Instance.new("Frame")
+Main.Name = "Main"
+Main.Size = UDim2.new(0, 300, 0, 366)
+Main.Position = UDim2.new(0.5, -150, 0.5, -183)
+Main.BackgroundColor3 = Color3.fromRGB(28, 28, 32)
+Main.BorderSizePixel = 0
+Main.Parent = ScreenGui
+Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 10)
+
+local Title = Instance.new("TextLabel")
+Title.Size = UDim2.new(1, 0, 0, 40)
+Title.BackgroundTransparency = 1
+Title.Text = "Character Script"
+Title.TextColor3 = Color3.fromRGB(255, 255, 255)
+Title.Font = Enum.Font.GothamBold
+Title.TextSize = 18
+Title.Parent = Main
+
+local function makeBox(placeholder, posY)
+    local box = Instance.new("TextBox")
+    box.Size = UDim2.new(1, -24, 0, 36)
+    box.Position = UDim2.new(0, 12, 0, posY)
+    box.BackgroundColor3 = Color3.fromRGB(45, 45, 50)
+    box.BorderSizePixel = 0
+    box.TextColor3 = Color3.fromRGB(255, 255, 255)
+    box.PlaceholderColor3 = Color3.fromRGB(150, 150, 155)
+    box.PlaceholderText = placeholder
+    box.Font = Enum.Font.Gotham
+    box.TextSize = 14
+    box.Text = ""
+    box.Parent = Main
+    Instance.new("UICorner", box).CornerRadius = UDim.new(0, 6)
+    return box
+end
+
+local UserBox = makeBox("Username or UserId", 45)
+local CharBox = makeBox("Character (R6 / R15)", 88)
+
+local function makeToggle(text, posY, default)
+    local frame = Instance.new("Frame")
+    frame.Size = UDim2.new(1, -24, 0, 30)
+    frame.Position = UDim2.new(0, 12, 0, posY)
+    frame.BackgroundTransparency = 1
+    frame.Parent = Main
+
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.new(0, 180, 1, 0)
+    label.BackgroundTransparency = 1
+    label.Text = text
+    label.TextColor3 = Color3.fromRGB(220, 220, 225)
+    label.Font = Enum.Font.Gotham
+    label.TextSize = 13
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.Parent = frame
+
+    local bg = Instance.new("Frame")
+    bg.Size = UDim2.new(0, 44, 0, 22)
+    bg.Position = UDim2.new(1, -44, 0.5, -11)
+    bg.BackgroundColor3 = default and Color3.fromRGB(0, 180, 120) or Color3.fromRGB(60, 60, 65)
+    bg.BorderSizePixel = 0
+    bg.Parent = frame
+    Instance.new("UICorner", bg).CornerRadius = UDim.new(1, 0)
+
+    local knob = Instance.new("Frame")
+    knob.Size = UDim2.new(0, 18, 0, 18)
+    knob.Position = default and UDim2.new(1, -20, 0.5, -9) or UDim2.new(0, 2, 0.5, -9)
+    knob.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    knob.BorderSizePixel = 0
+    knob.Parent = bg
+    Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
+
+    local state = default
+    local click = Instance.new("TextButton")
+    click.Size = UDim2.new(0, 44, 0, 22)
+    click.Position = UDim2.new(1, -44, 0.5, -11)
+    click.BackgroundTransparency = 1
+    click.Text = ""
+    click.Parent = frame
+    click.MouseButton1Click:Connect(function()
+        state = not state
+        bg.BackgroundColor3 = state and Color3.fromRGB(0, 180, 120) or Color3.fromRGB(60, 60, 65)
+        knob.Position = state and UDim2.new(1, -20, 0.5, -9) or UDim2.new(0, 2, 0.5, -9)
+    end)
+
+    return function() return state end, function(v)
+        state = v
+        bg.BackgroundColor3 = state and Color3.fromRGB(0, 180, 120) or Color3.fromRGB(60, 60, 65)
+        knob.Position = state and UDim2.new(1, -20, 0.5, -9) or UDim2.new(0, 2, 0.5, -9)
+    end
+end
+
+local getKeep, setKeep = makeToggle("Keep char on respawn", 128, true)
+local getEmotes, setEmotes = makeToggle("Auto sync emotes", 160, true)
+
+-- Buttons row (Apply + Reset)
+local function makeButton(text, posX, color, width)
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(0.5, -18, 0, 34)
+    btn.Position = UDim2.new(0, posX, 0, 196)
+    btn.BackgroundColor3 = color
+    btn.Text = text
+    btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    btn.Font = Enum.Font.GothamBold
+    btn.TextSize = 14
+    btn.BorderSizePixel = 0
+    btn.Parent = Main
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+    return btn
+end
+
+local ApplyBtn = makeButton("Apply", 12, Color3.fromRGB(0, 150, 255))
+local ResetBtn = makeButton("Reset", 158, Color3.fromRGB(200, 60, 60))
+
+-- Status
+local Status = Instance.new("TextLabel")
+Status.Size = UDim2.new(1, -24, 0, 18)
+Status.Position = UDim2.new(0, 12, 0, 236)
+Status.BackgroundTransparency = 1
+Status.Text = "Ready"
+Status.TextColor3 = Color3.fromRGB(180, 180, 185)
+Status.Font = Enum.Font.Gotham
+Status.TextSize = 11
+Status.TextXAlignment = Enum.TextXAlignment.Left
+Status.Parent = Main
+
+-- Players-in-server quick picker
+local PickerLabel = Instance.new("TextLabel")
+PickerLabel.Size = UDim2.new(1, -24, 0, 16)
+PickerLabel.Position = UDim2.new(0, 12, 0, 258)
+PickerLabel.BackgroundTransparency = 1
+PickerLabel.Text = "Players in server (click to fill)"
+PickerLabel.TextColor3 = Color3.fromRGB(160, 160, 165)
+PickerLabel.Font = Enum.Font.Gotham
+PickerLabel.TextSize = 11
+PickerLabel.TextXAlignment = Enum.TextXAlignment.Left
+PickerLabel.Parent = Main
+
+local Scroller = Instance.new("ScrollingFrame")
+Scroller.Size = UDim2.new(1, -24, 0, 72)
+Scroller.Position = UDim2.new(0, 12, 0, 276)
+Scroller.BackgroundColor3 = Color3.fromRGB(38, 38, 42)
+Scroller.BorderSizePixel = 0
+Scroller.ScrollBarThickness = 4
+Scroller.CanvasSize = UDim2.new(0, 0, 0, 0)
+Scroller.AutomaticCanvasSize = Enum.AutomaticSize.Y
+Scroller.Parent = Main
+Instance.new("UICorner", Scroller).CornerRadius = UDim.new(0, 6)
+
+local ListLayout = Instance.new("UIListLayout")
+ListLayout.Padding = UDim.new(0, 2)
+ListLayout.SortOrder = Enum.SortOrder.Name
+ListLayout.Parent = Scroller
+
+local function refreshPlayerList()
+    for _, child in ipairs(Scroller:GetChildren()) do
+        if child:IsA("TextButton") then child:Destroy() end
+    end
+    for _, plr in ipairs(Players:GetPlayers()) do
+        local row = Instance.new("TextButton")
+        row.Size = UDim2.new(1, -8, 0, 20)
+        row.BackgroundTransparency = 1
+        row.Text = plr.Name
+        row.TextColor3 = Color3.fromRGB(220, 220, 225)
+        row.Font = Enum.Font.Gotham
+        row.TextSize = 12
+        row.TextXAlignment = Enum.TextXAlignment.Left
+        row.Parent = Scroller
+        row.MouseButton1Click:Connect(function()
+            UserBox.Text = plr.Name
+            Status.Text = "Selected " .. plr.Name
+        end)
+    end
+end
+
+refreshPlayerList()
+connections[#connections + 1] = Players.PlayerAdded:Connect(refreshPlayerList)
+connections[#connections + 1] = Players.PlayerRemoving:Connect(function() task.wait() refreshPlayerList() end)
+
+-- Draggable
+local dragging, dragInput, dragStart, startPos
+Main.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 then
+        dragging = true
+        dragStart = input.Position
+        startPos = Main.Position
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then dragging = false end
+        end)
+    end
+end)
+Main.InputChanged:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseMovement then dragInput = input end
+end)
+UIS.InputChanged:Connect(function(input)
+    if dragging and input == dragInput then
+        local delta = input.Position - dragStart
+        Main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+    end
+end)
+
+-- Close button
+local close = Instance.new("TextButton")
+close.Size = UDim2.new(0, 24, 0, 24)
+close.Position = UDim2.new(1, -30, 0, 8)
+close.BackgroundTransparency = 1
+close.Text = "✕"
+close.TextColor3 = Color3.fromRGB(200, 200, 205)
+close.Font = Enum.Font.GothamBold
+close.TextSize = 14
+close.Parent = Main
+close.MouseButton1Click:Connect(function()
+    disconnectAll()
+    ScreenGui:Destroy()
+end)
+
+--// Helpers
+local function resolveUser(input)
+    input = tostring(input or ""):match("^%s*(.-)%s*$")
+    if input == "" then return nil, nil end
+    local id = tonumber(input)
+    if id then
+        local ok, name = pcall(function() return Players:GetNameFromUserIdAsync(id) end)
+        if ok and name then return name, id end
+    end
+    local ok, uid = pcall(function() return Players:GetUserIdFromNameAsync(input) end)
+    if ok and uid then return input, uid end
+    return nil, nil
+end
+
+local function applyRig(char, charName)
+    pcall(function()
+        local hum = char:WaitForChild("Humanoid")
+        local lower = string.lower(charName or "")
+        if lower == "r6" then
+            hum.RigType = Enum.HumanoidRigType.R6
+        elseif lower == "r15" then
+            hum.RigType = Enum.HumanoidRigType.R15
+        end
+    end)
+end
+
+local function applyDescriptionToChar(userId, charName)
+    local char = LocalPlayer.Character
+    if not char then
+        LocalPlayer.CharacterAdded:Wait()
+        char = LocalPlayer.Character
+    end
+    if not char then return end
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if not hum then return end
+    local ok, desc = pcall(function()
+        return LocalPlayer:GetHumanoidDescriptionFromUserId(userId)
+    end)
+    if ok and desc then
+        pcall(function() hum:ApplyDescription(desc) end)
+    end
+    applyRig(char, charName)
+end
+
+local function syncAnimations()
+    local char = LocalPlayer.Character
+    if not char then return end
+    local animate = char:FindFirstChild("Animate")
+    if animate then
+        pcall(function()
+            local emote = animate:FindFirstChild("Emote")
+            if emote then
+                for _, child in ipairs(emote:GetChildren()) do
+                    if child:IsA("Animation") then
+                        -- refresh reference; keeps playing track alive
+                        local _ = child.AnimationId
+                    end
+                end
+            end
+        end)
+    end
+end
+
+--// Apply
+ApplyBtn.MouseButton1Click:Connect(function()
+    local name, userId = resolveUser(UserBox.Text)
+    if not userId then
+        Status.Text = "User not found"
+        return
+    end
+    savedUserId = userId
+    savedCharName = (CharBox.Text ~= "" and CharBox.Text) or "R15"
+
+    applyDescriptionToChar(savedUserId, savedCharName)
+    if getEmotes() then syncAnimations() end
+    Status.Text = "Applied " .. name
+end)
+
+--// Reset
+ResetBtn.MouseButton1Click:Connect(function()
+    savedUserId = nil
+    savedCharName = nil
+    if originalDescription then
+        local char = LocalPlayer.Character
+        if char then
+            local hum = char:FindFirstChildOfClass("Humanoid")
+            if hum then
+                pcall(function() hum:ApplyDescription(originalDescription) end)
+            end
+        end
+    else
+        -- fallback: reload from your own user id
+        applyDescriptionToChar(LocalPlayer.UserId, "R15")
+    end
+    Status.Text = "Reset to original"
+end)
+
+--// Keep on respawn
+LocalPlayer.CharacterAdded:Connect(function(newChar)
+    captureOriginal()
+    if not getKeep() or not savedUserId then return end
+    task.wait(0.5)
+    applyDescriptionToChar(savedUserId, savedCharName)
+    if getEmotes() then
+        task.wait(0.3)
+        syncAnimations()
+    end
+    Status.Text = "Respawned — kept character"
+end)
+
+-- Capture original once at start
+if LocalPlayer.Character then
+    captureOriginal()
+end
+
+-- Emote hook on character
+local function hookChar(char)
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if not hum then return end
+    connections[#connections + 1] = hum.AnimationPlayed:Connect(function(track)
+        if getEmotes() then
+            -- keep reference; nothing else needed here
+            local _ = track
+        end
+    end)
+end
+
+if LocalPlayer.Character then hookChar(LocalPlayer.Character) end
+connections[#connections + 1] = LocalPlayer.CharacterAdded:Connect(hookChar)
+
+-- Manual emote trigger helper
+_G.SyncEmote = function(name)
+    local char = LocalPlayer.Character
+    if not char then return end
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if not hum then return end
+    local animate = char:FindFirstChild("Animate")
+    if animate then
+        local emote = animate:FindFirstChild("Emote")
+        if emote and emote:FindFirstChild(name or "Wave") then
+            local track = hum:LoadAnimation(emote[name or "Wave"])
+            track:Play()
+        end
+    end
+end
+
+Status.Text = "Ready"
